@@ -6,6 +6,7 @@ import json
 import time
 import sys
 import yaml
+import importlib.util
 from pathlib import Path
 from markdownify import markdownify
 from requests.exceptions import RequestException
@@ -68,8 +69,18 @@ def get_api_key(key_name: str, required: bool = True) -> str:
     
     return api_key
 
-# Load API keys from environment variables
-OPENROUTER_API_KEY_STRING = get_api_key("OPENROUTER_API_KEY", required=True)
+# Load API keys from environment variables.
+#
+# The paper release defaults to OpenRouter. For replication environments that
+# expose a direct OpenAI-compatible provider key, STELLA_API_BASE/STELLA_MODEL_ID
+# can point the same client at another provider without changing benchmark code.
+STELLA_API_BASE = os.getenv("STELLA_API_BASE", "https://openrouter.ai/api/v1")
+STELLA_MODEL_ID = os.getenv("STELLA_MODEL_ID", "google/gemini-3-flash-preview")
+OPENROUTER_API_KEY_STRING = os.getenv("OPENROUTER_API_KEY")
+if not OPENROUTER_API_KEY_STRING and "api.openai.com" in STELLA_API_BASE:
+    OPENROUTER_API_KEY_STRING = get_api_key("OPENAI_API_KEY", required=True)
+elif not OPENROUTER_API_KEY_STRING:
+    OPENROUTER_API_KEY_STRING = get_api_key("OPENROUTER_API_KEY", required=True)
 MEM0_API_KEY = get_api_key("MEM0_API_KEY", required=False)
 
 HTTP_REFERER_URL = "http://localhost:8000"  # Replace if you have a specific site
@@ -100,6 +111,16 @@ use_templates = False  # Global flag for template/skill usage
 
 # Global custom prompt templates
 custom_prompt_templates = None
+
+
+def _filter_installed_authorized_imports(module_names):
+    """Keep only authorized imports available in the active Python env."""
+    available = []
+    for module_name in module_names:
+        root_name = module_name.split(".", 1)[0]
+        if root_name in sys.builtin_module_names or importlib.util.find_spec(root_name):
+            available.append(module_name)
+    return available
 
 # --- Lightweight Automatic Memory System ---
 class AutoMemory:
@@ -1453,22 +1474,22 @@ search_templates_by_keyword = search_skills_by_keyword
 
 
 claude_model = OpenAIServerModel(
-    model_id="google/gemini-3-flash-preview",
-    api_base="https://openrouter.ai/api/v1",
+    model_id=STELLA_MODEL_ID,
+    api_base=STELLA_API_BASE,
     api_key=OPENROUTER_API_KEY_STRING,
 )
 
 # Create a more capable model for manager and critic agents
 gemini_model = OpenAIServerModel(
-    model_id="google/gemini-3-flash-preview",
-    api_base="https://openrouter.ai/api/v1",
+    model_id=STELLA_MODEL_ID,
+    api_base=STELLA_API_BASE,
     api_key=OPENROUTER_API_KEY_STRING,
     temperature=0.1,
 )
 
 gpt_model = OpenAIServerModel(
-    model_id="google/gemini-3-flash-preview",
-    api_base="https://openrouter.ai/api/v1",
+    model_id=STELLA_MODEL_ID,
+    api_base=STELLA_API_BASE,
     api_key=OPENROUTER_API_KEY_STRING,
     temperature=0.1,
 )
@@ -2044,6 +2065,20 @@ def initialize_stella(use_template=True, use_mem0=True, enable_tool_creation=Tru
     # Create the manager agent
     print("🚀 Creating manager agent with custom prompts...")
     print(f"📋 Available tools: {len(manager_tool_management)}")
+    authorized_imports = _filter_installed_authorized_imports([
+        "sys", "os", "subprocess", "pathlib", "shutil", "glob", "fnmatch", "tempfile",
+        "io", "json", "csv", "pickle", "sqlite3", "gzip", "zipfile", "tarfile",
+        "math", "statistics", "random", "decimal", "fractions", "cmath",
+        "time", "datetime", "calendar", "locale", "re", "string", "unicodedata",
+        "difflib", "textwrap", "collections", "itertools", "functools", "operator",
+        "heapq", "bisect", "queue", "threading", "multiprocessing", "concurrent",
+        "asyncio", "typing", "dataclasses", "enum", "abc", "contextlib", "inspect",
+        "argparse", "configparser", "logging", "warnings", "traceback", "xml",
+        "html", "urllib", "http", "socket", "ssl", "ftplib", "email", "numpy",
+        "pandas", "matplotlib", "scipy", "sklearn", "requests", "Bio", "yaml",
+        "tqdm", "joblib", "torch", "torchvision", "huggingface_hub", "seaborn",
+        "plotly", "PIL", "rdkit", "statsmodels",
+    ])
     
     try:
         if custom_prompt_templates:
@@ -2086,21 +2121,7 @@ def initialize_stella(use_template=True, use_mem0=True, enable_tool_creation=Tru
                 tools=manager_tool_management,
                 model=gpt_model,
                 managed_agents=managed_agents_list,
-                additional_authorized_imports=[
-        # 基于环境检测的已安装模块
-        "sys", "os", "subprocess", "pathlib", "shutil", "glob", "fnmatch", "tempfile",
-        "io", "json", "csv", "pickle", "sqlite3", "gzip", "zipfile", "tarfile",
-        "math", "statistics", "random", "decimal", "fractions", "cmath",
-        "time", "datetime", "calendar", "locale", "re", "string", "unicodedata", 
-        "difflib", "textwrap", "collections", "itertools", "functools", "operator", 
-        "heapq", "bisect", "queue", "threading", "multiprocessing", "concurrent", 
-        "asyncio", "typing", "dataclasses", "enum", "abc", "contextlib", "inspect", 
-        "argparse", "configparser", "logging", "warnings", "traceback", "xml", 
-        "html", "urllib", "http", "socket", "ssl", "ftplib", "email", "numpy", 
-        "pandas", "matplotlib", "scipy", "sklearn", "requests", "Bio", "yaml", 
-        "tqdm", "joblib", "torch", "torchvision", "huggingface_hub", "seaborn", 
-        "plotly", "PIL", "rdkit", "statsmodels",
-    ],
+                additional_authorized_imports=authorized_imports,
                 executor_kwargs={
                     "additional_functions": {
                         "globals": lambda: {"__name__": "__main__"},  # Safe globals replacement
@@ -2130,21 +2151,7 @@ def initialize_stella(use_template=True, use_mem0=True, enable_tool_creation=Tru
                 tools=manager_tool_management,
                 model=gpt_model,
                 managed_agents=managed_agents_list,
-                additional_authorized_imports=[
-        # 基于环境检测的已安装模块
-        "sys", "os", "subprocess", "pathlib", "shutil", "glob", "fnmatch", "tempfile",
-        "io", "json", "csv", "pickle", "sqlite3", "gzip", "zipfile", "tarfile",
-        "math", "statistics", "random", "decimal", "fractions", "cmath",
-        "time", "datetime", "calendar", "locale", "re", "string", "unicodedata", 
-        "difflib", "textwrap", "collections", "itertools", "functools", "operator", 
-        "heapq", "bisect", "queue", "threading", "multiprocessing", "concurrent", 
-        "asyncio", "typing", "dataclasses", "enum", "abc", "contextlib", "inspect", 
-        "argparse", "configparser", "logging", "warnings", "traceback", "xml", 
-        "html", "urllib", "http", "socket", "ssl", "ftplib", "email", "numpy", 
-        "pandas", "matplotlib", "scipy", "sklearn", "requests", "Bio", "yaml", 
-        "tqdm", "joblib", "torch", "torchvision", "huggingface_hub", "seaborn", 
-        "plotly", "PIL", "rdkit", "statsmodels",
-    ],
+                additional_authorized_imports=authorized_imports,
                 executor_kwargs={
                     "additional_functions": {
                         "globals": lambda: {"__name__": "__main__"},  # Safe globals replacement

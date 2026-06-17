@@ -7,6 +7,7 @@ instead, so this wrapper keeps the benchmark interface intact.
 """
 
 import argparse
+import os
 import sys
 
 
@@ -26,18 +27,22 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        from stella_core import initialize_stella, manager_agent
+        import stella_core
 
-        agent = initialize_stella(
-            use_template=not args.no_template,
+        use_template = not args.no_template
+        if os.getenv("STELLA_USE_TEMPLATE", "").lower() in {"0", "false", "no"}:
+            use_template = False
+
+        agent = stella_core.initialize_stella(
+            use_template=use_template,
             enable_tool_creation=not args.no_tool_creation,
         )
-        if not agent or manager_agent is None:
+        if not agent or stella_core.manager_agent is None:
             print("[ERROR]")
             print("STELLA initialization failed")
             return 1
 
-        result = manager_agent.run(args.prompt)
+        result = stella_core.manager_agent.run(args.prompt)
         print("[RESULT]")
         print("" if result is None else str(result))
         print("[DONE]")

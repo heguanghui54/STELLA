@@ -1,0 +1,2 @@
+model,n_repeats,n_total,n_valid,strict_acc,strict_acc_sd,lenient_acc,lenient_acc_sd,strict_score,strict_score_sd,lenient_score,lenient_score_sd
+STELLA,1,23,20,0.8261,0.0,0.95,0.0,82.61,0.0,95.0,0.0
