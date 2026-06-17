@@ -1,0 +1,14 @@
+{
+  "task_csv": "tasks.csv",
+  "mcq_csv": "mcq.csv",
+  "out_csv": "outputs/codex_full_simple_result.csv",
+  "run_id": "codex_full_simple_stella_99tasks_r3",
+  "models": [
+    "STELLA"
+  ],
+  "task_ids": null,
+  "task_range": null,
+  "repeats": 3,
+  "max_workers": 1,
+  "resume_no_dupes": true
+}

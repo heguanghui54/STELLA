@@ -10,6 +10,7 @@ import csv
 import json
 import sys
 import time
+import shutil
 import subprocess
 import threading
 import argparse
@@ -93,6 +94,9 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 STELLA_DEV = Path(os.environ.get("STELLA_DEV_DIR", REPO_ROOT / "STELLA_dev"))
 RUN_ONE_TASK = STELLA_DEV / "run_one_task.py"
 STELLA_ANSWER_DELIMITER = "---MULTIPLE_CHOICE_ANSWERS---"
+STELLA_SUBPROCESS_TIMEOUT_SEC = int(os.environ.get("STELLA_SUBPROCESS_TIMEOUT_SEC", "600"))
+STELLA_WORK_DIR = Path(os.environ.get("STELLA_WORK_DIR", OUTPUT_DIR / "stella_work"))
+STELLA_RESULT_BACKUP_CSV = os.environ.get("STELLA_RESULT_BACKUP_CSV")
 
 RESULT_CSV_HEADER = ["task_id", "q_id", "model", "answer", "correct_answer", "is_correct", "run_id", "timestamp", "notes"]
 
@@ -380,12 +384,14 @@ def split_result_and_answers(full_text):
 
 def run_stella_subprocess(prompt, env):
     """Run STELLA via run_one_task.py; return (stdout+stderr, returncode)."""
+    STELLA_WORK_DIR.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run(
         [sys.executable, str(RUN_ONE_TASK), prompt],
-        cwd=str(STELLA_DEV),
+        cwd=str(STELLA_WORK_DIR),
         env=env,
         capture_output=True,
         text=True,
+        timeout=STELLA_SUBPROCESS_TIMEOUT_SEC,
     )
     out = (proc.stdout or "") + (proc.stderr or "")
     return out, proc.returncode
@@ -567,6 +573,23 @@ def build_result_csv_rows(task_id, question_rows, model_prefix, answers_and_note
     return rows
 
 
+def all_result_rows_exist(task_id, question_rows, model_prefix, existing_keys, existing_keys_lock=None, repeat_idx=1):
+    """True when every question row for this task/model/repeat is already recorded."""
+    if not existing_keys:
+        return False
+    keys = [
+        (str(task_id), (q.get("Q_ID", "") or "").strip(), model_prefix, run_id, repeat_idx)
+        for q in question_rows
+        if (q.get("Q_ID", "") or "").strip()
+    ]
+    if not keys:
+        return False
+    if existing_keys_lock:
+        with existing_keys_lock:
+            return all(k in existing_keys for k in keys)
+    return all(k in existing_keys for k in keys)
+
+
 # Lock for CSV appends (multiple workers may finish at different times)
 _csv_append_lock = threading.Lock()
 
@@ -580,6 +603,10 @@ def append_rows_safe(rows):
         with open(RESULT_CSV, "a", encoding="utf-8", newline="") as f:
             w = csv.writer(f)
             w.writerows(rows)
+        if STELLA_RESULT_BACKUP_CSV:
+            backup_path = Path(STELLA_RESULT_BACKUP_CSV)
+            backup_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(RESULT_CSV, backup_path)
 
 
 def flush_result_csv():
@@ -821,6 +848,9 @@ def run_one_task(task_id, api_key, existing_keys, existing_keys_lock, repeats):
 
         # --- Step A: STELLA first (sequential) when selected ---
         if RUN_STELLA:
+            if all_result_rows_exist(task_id, question_rows, "STELLA", existing_keys, existing_keys_lock, repeat_idx):
+                print(f"Task {task_id} repeat={repeat_idx} | STELLA skipped (already complete)")
+                continue
             print(f"Task {task_id} repeat={repeat_idx} | STELLA | Step1 ...", flush=True)
             stella_env = os.environ.copy()
             if not stella_env.get("OPENROUTER_API_KEY"):
